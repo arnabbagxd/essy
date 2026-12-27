@@ -1,0 +1,231 @@
+import type { Runtime } from "../context";
+import { decryptString, encryptString } from "../lib/crypto";
+import { getProvider } from "../providers";
+import type { ProviderConfig, WebhookRequest } from "../providers/types";
+import { recordServerGoal } from "./ingest";
+import { explainAgain } from "./match";
+import { unnamePayments, withoutErased } from "./erase";
+import { isKnownVisitor, linkSubscription, recordPayment, saveRef, settleTrials, type NormalizedGoal, type PaymentRow } from "./payments";
+import { getInstanceValue, getSecret } from "./instance";
+import { getSite, type Site } from "./sites";
+import { countsAsRevenue, recordTestPayment } from "./test-payments";
+import { notifyPayment } from "./notify";
+
+export interface IntegrationRow {
+  id: string;
+  site_id: string;
+  provider: string;
+  name: string | null;
+  config: string;
+  enabled: number;
+  created_at: number;
+  last_event_at: number | null;
+  last_error: string | null;
+  /** 1 when the owner says it's a test or sandbox account. */
+  test_mode: number;
+}
+
+export async function encryptConfig(rt: Runtime, config: ProviderConfig): Promise<string> {
+  return encryptString(await getSecret(rt), JSON.stringify(config));
+}
+
+/** Shown on an integration whose saved settings no key can decrypt. */
+export const UNREADABLE_CONFIG_ERROR =
+  "Can't read this integration's saved keys: ESSY_SECRET was changed or removed. Restore the previous value, or re-enter the keys here.";
+
+async function tryDecrypt(secret: string, stored: string): Promise<ProviderConfig | null> {
+  try {
+    return JSON.parse(await decryptString(secret, stored)) as ProviderConfig;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Decrypts an integration's settings, or returns null when no key can. Settings saved before ESSY_SECRET was set
+ * are encrypted with the generated per-instance secret: those are still read, and re-encrypted with the current key.
+ * That happens when each integration is next read, so until then a database dump still holds both its keys and the
+ * secret that decrypts them.
+ */
+export async function decryptConfig(rt: Runtime, row: Pick<IntegrationRow, "id" | "config">): Promise<ProviderConfig | null> {
+  const current = await getSecret(rt);
+  const config = await tryDecrypt(current, row.config);
+  if (config) return config;
+  const generated = await getInstanceValue(rt.db, "secret");
+  const old = generated && generated !== current ? await tryDecrypt(generated, row.config) : null;
+  if (old) {
+    // Only if the row still holds what was read: keys saved meanwhile (PATCH) must not be overwritten.
+    await rt.db
+      .run("UPDATE integrations SET config = ? WHERE id = ? AND config = ?", [await encryptConfig(rt, old), row.id, row.config])
+      .catch(() => {});
+    return old;
+  }
+  console.error(`[essy] integration ${row.id}: ${UNREADABLE_CONFIG_ERROR}`);
+  return null;
+}
+
+/** Integration as returned to the dashboard: secret values are masked. */
+export async function publicIntegration(rt: Runtime, row: IntegrationRow, baseUrl: string) {
+  const provider = getProvider(row.provider);
+  const decrypted = await decryptConfig(rt, row);
+  const config = decrypted ?? {};
+  const masked: Record<string, string | null> = {};
+  for (const field of provider?.fields ?? []) {
+    const v = config[field.key];
+    masked[field.key] = v ? (field.secret ? "••••" + v.slice(-4) : v) : null;
+  }
+  const missing = (provider?.fields ?? []).filter((f) => f.required && !config[f.key]).map((f) => f.label);
+  const tokenQuery = config.token ? `?token=${encodeURIComponent(config.token)}` : "";
+  return {
+    id: row.id,
+    provider: row.provider,
+    name: row.name ?? provider?.name ?? row.provider,
+    missing,
+    enabled: !!row.enabled,
+    test_mode: !!row.test_mode,
+    created_at: Number(row.created_at),
+    last_event_at: row.last_event_at ? Number(row.last_event_at) : null,
+    last_error: decrypted ? row.last_error : UNREADABLE_CONFIG_ERROR,
+    config: masked,
+    webhook_url: `${baseUrl}/api/webhooks/${row.id}${tokenQuery}`,
+  };
+}
+
+async function resolveGoalVisitor(rt: Runtime, site: Site, provider: string, g: NormalizedGoal): Promise<string | null> {
+  const db = rt.db;
+  // As with payments, an id the provider sent only counts once the website has seen that visitor.
+  if (g.visitorId && (await isKnownVisitor(db, site.id, g.visitorId))) return g.visitorId;
+  if (g.customerId) {
+    const c = await db.first<{ visitor_id: string | null }>(
+      "SELECT visitor_id FROM customers WHERE site_id = ? AND provider = ? AND customer_id = ?",
+      [site.id, provider, g.customerId],
+    );
+    if (c?.visitor_id && (await isKnownVisitor(db, site.id, c.visitor_id))) return c.visitor_id;
+  }
+  if (g.ref) {
+    const r = await db.first<{ visitor_id: string }>("SELECT visitor_id FROM checkout_refs WHERE site_id = ? AND ref = ?", [site.id, g.ref]);
+    if (r) return r.visitor_id;
+  }
+  if (g.email) {
+    // Emails can be claimed from the tracker, so only use one that a single visitor has (as resolveVisitor does).
+    const vs = await db.all<{ id: string }>("SELECT id FROM visitors WHERE site_id = ? AND LOWER(email) = ? LIMIT 2", [site.id, g.email.toLowerCase()]);
+    if (vs.length === 1) return vs[0].id;
+  }
+  return g.visitorId ?? null;
+}
+
+export interface WebhookOutcome {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+export async function handleWebhook(rt: Runtime, integrationId: string, req: WebhookRequest): Promise<WebhookOutcome> {
+  const db = rt.db;
+  const row = await db.first<IntegrationRow>("SELECT * FROM integrations WHERE id = ?", [integrationId]);
+  if (!row) return { status: 404, body: { error: "Unknown integration" } };
+  if (!row.enabled) return { status: 200, body: { received: true, ignored: "integration disabled" } };
+  const provider = getProvider(row.provider);
+  if (!provider) return { status: 400, body: { error: `Unknown provider ${row.provider}` } };
+  const site = await getSite(db, row.site_id);
+  if (!site) return { status: 404, body: { error: "Unknown website" } };
+  const config = await decryptConfig(rt, row);
+
+  const setStatus = (error: string | null) =>
+    db.run("UPDATE integrations SET last_event_at = ?, last_error = ? WHERE id = ?", [Date.now(), error, row.id]).catch(() => {});
+
+  if (!config) {
+    await setStatus(UNREADABLE_CONFIG_ERROR);
+    return { status: 401, body: { error: "Integration is not fully configured" } };
+  }
+
+  const missing = provider.fields.filter((f) => f.required && !config[f.key]);
+  if (missing.length) {
+    await setStatus(`Missing ${missing.map((f) => f.label).join(", ")} — add it in Settings → Revenue.`);
+    return { status: 401, body: { error: "Integration is not fully configured" } };
+  }
+
+  let valid = false;
+  try {
+    valid = await provider.verify(req, config);
+  } catch {
+    valid = false;
+  }
+  if (!valid) {
+    await setStatus("Invalid webhook signature — check the signing secret.");
+    return { status: 401, body: { error: "Invalid signature" } };
+  }
+
+  try {
+    const result = await provider.parse(req, config);
+    const test = !!row.test_mode || !!result.test;
+    // A test payment that the website counts proves no sale, so it gets the weakest evidence.
+    const receivedVia = test ? "api" : provider.signsWebhooks?.(config) === false ? "webhook_token" : "webhook";
+    const recorded: PaymentRow[] = [];
+    let tests = 0;
+    for (const p of result.payments) {
+      if (test && !(await countsAsRevenue(db, site, provider.id, p))) {
+        await recordTestPayment(rt, site, row.id, { ...p, provider: provider.id });
+        tests++;
+        continue;
+      }
+      const { payment, created } = await recordPayment(rt, site, { ...p, provider: provider.id, receivedVia });
+      recorded.push(payment);
+      if (created) rt.waitUntil(notifyPayment(rt, site, payment).catch(() => {}));
+    }
+    // Trials and subscriptions of a test account aren't real either.
+    const counted = !test || !!site.settings.countTestPayments;
+    const goals = counted ? (result.goals ?? []) : [];
+    if (counted) for (const l of result.links ?? []) await linkSubscription(db, site.id, provider.id, l);
+    if (counted) for (const r of result.refs ?? []) await saveRef(db, site.id, provider.id, r);
+    for (const g of goals) {
+      const visitorId = await resolveGoalVisitor(rt, site, provider.id, g);
+      if (visitorId) await recordServerGoal(rt, site, { name: g.name, visitorId, props: g.props, timestamp: g.timestamp });
+    }
+    if (!result.unsigned) await setStatus(null);
+    return {
+      status: 200,
+      body: { received: true, payments: recorded.length, goals: goals.length, ...(test ? { test: true, test_payments: tests } : {}), ...(result.ignored ? { ignored: result.ignored } : {}) },
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await setStatus(message.slice(0, 500));
+    return { status: 500, body: { error: message } };
+  }
+}
+
+/** Imports one page of historical payments; returns the next cursor (null when done). */
+export async function importPage(rt: Runtime, row: IntegrationRow, cursor: string | null) {
+  const provider = getProvider(row.provider);
+  if (!provider?.importHistory) throw new Error("This provider does not support importing past payments.");
+  const site = await getSite(rt.db, row.site_id);
+  if (!site) throw new Error("Unknown website");
+  const config = await decryptConfig(rt, row);
+  if (!config) throw new Error(UNREADABLE_CONFIG_ERROR);
+  const page = await provider.importHistory(config, cursor);
+  let imported = 0;
+  let tests = 0;
+  const sent = page.payments.map((p) => ({ ...p, provider: provider.id, receivedVia: p.test || row.test_mode ? ("api" as const) : ("import" as const) }));
+  const allowed = await withoutErased(rt.db, site.id, sent);
+  try {
+    for (const [i, p] of page.payments.entries()) {
+      if ((p.test || row.test_mode) && !(await countsAsRevenue(rt.db, site, provider.id, p))) {
+        tests++;
+        continue;
+      }
+      // Explained later: a page is close to what D1 allows per request, and Stripe lists renewals before their first sale.
+      await recordPayment(rt, site, allowed[i], { explain: false, checked: true });
+      imported++;
+    }
+  } finally {
+    await unnamePayments(rt.db, site.id, sent);
+  }
+  for (const l of page.links ?? []) {
+    // A test payment that isn't counted leaves nothing behind for real ones.
+    if ((l.test || row.test_mode) && !site.settings.countTestPayments) continue;
+    await linkSubscription(rt.db, site.id, provider.id, l);
+  }
+  if (!page.nextCursor) await settleTrials(rt.db, site.id, provider.id);
+  if (!page.nextCursor) await explainAgain(rt.db, site.id, provider.id);
+  return { imported, tests, nextCursor: page.nextCursor };
+}
+

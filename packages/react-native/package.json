@@ -1,0 +1,27 @@
+{
+  "name": "essy-react-native",
+  "version": "0.3.0",
+  "description": "Essy for React Native and Expo: screens, goals, revenue attribution and web-to-app funnels.",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js",
+  "react-native": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": { "types": "./index.d.ts", "default": "./index.js" },
+    "./core": { "types": "./core.d.ts", "default": "./core.js" }
+  },
+  "files": ["index.js", "index.d.ts", "core.js", "core.d.ts", "README.md", "CHANGELOG.md", "essy-react-native.podspec", "ios", "android/build.gradle", "android/src"],
+  "peerDependencies": {
+    "react-native": ">=0.70",
+    "@react-native-async-storage/async-storage": ">=1.17",
+    "react-native-get-random-values": ">=1.8"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arnabbagxd/essy.git",
+    "directory": "packages/react-native"
+  },
+  "homepage": "https://github.com/arnabbagxd/essy/blob/main/docs/tracking/mobile-apps.md",
+  "keywords": ["analytics", "react-native", "expo", "revenue", "attribution", "mobile", "web-to-app", "datafast"]
+}

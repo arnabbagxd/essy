@@ -1,0 +1,212 @@
+@import "tailwindcss";
+@import "@fontsource-variable/onest";
+
+/* Paper is always light. */
+@custom-variant dark {
+  @media not print {
+    &:where(.dark, .dark *) {
+      @slot;
+    }
+  }
+}
+
+/* The colours of the approved design. Dark mode swaps the values, so most screens need no "dark:" rules of their own. */
+@theme {
+  --font-sans: "ABC Repro", "Onest Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --color-zinc-50: #fafafa;
+  --color-zinc-100: #f3f3f4;
+  --color-zinc-200: #e5e5e7;
+  --color-zinc-300: #d3d3d6;
+  --color-zinc-400: var(--subtle);
+  --color-zinc-500: var(--muted);
+  --color-zinc-600: #55555a;
+  --color-zinc-700: #363639;
+  --color-zinc-800: #272729;
+  --color-zinc-900: #131313;
+  --color-zinc-950: #0a0a0a;
+  --color-app: var(--app);
+  --color-page: var(--page);
+  --color-card: var(--card);
+  --color-raised: var(--raised);
+  --color-selected: var(--selected);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-on-ink: var(--on-ink);
+  --color-muted: var(--muted);
+  --color-bar: var(--bar);
+  --color-money-bar: var(--money-bar);
+  --color-money: var(--money);
+  --color-action: #34d05e;
+  --color-action-hover: #2cc254;
+  --color-warn: var(--warn);
+  --color-warn-dot: #ff7c16;
+  /* The old accent: black on light, white on dark. */
+  --color-brand-50: var(--raised);
+  --color-brand-100: var(--bar);
+  --color-brand-200: var(--line);
+  --color-brand-300: var(--ink);
+  --color-brand-400: var(--ink);
+  --color-brand-500: var(--ink);
+  --color-brand-600: var(--ink);
+  --color-brand-700: var(--ink);
+  --color-brand-800: var(--ink);
+  --color-brand-900: var(--ink);
+  --color-money-50: #ecfbf0;
+  --color-money-100: #d6f6de;
+  --color-money-200: #b0edc0;
+  --color-money-300: #7fe19a;
+  --color-money-400: #34d05e;
+  --color-money-500: #34d05e;
+  --color-money-600: #257f3e;
+  --color-money-700: #1f6a34;
+  --color-money-800: #1a552b;
+  --color-money-900: #143f20;
+}
+
+:root {
+  --app: #fafafa;
+  --page: #ffffff;
+  --card: #ffffff;
+  --raised: #f3f3f4;
+  --selected: #ffffff;
+  --line: #e5e5e7;
+  --ink: #111112;
+  --on-ink: #ffffff;
+  --muted: #66666b;
+  --subtle: #737378;
+  --bar: #efeff1;
+  --money-bar: #b0edc0;
+  --chart-1: #29292b;
+  --chart-2: #727276;
+  --chart-3: #a3a3a7;
+  --chart-4: #c5c5c8;
+  --chart-5: #dededf;
+  --dot: #d2d2d5;
+  --money: #257f3e;
+  --warn: #9b4f14;
+  color-scheme: light;
+}
+@media not print {
+  .dark {
+    --app: #0a0a0a;
+    --page: #0f0f10;
+    --card: #131313;
+    --raised: #1f1f20;
+    --selected: #363639;
+    --line: #272729;
+    --ink: #f5f5f5;
+    --on-ink: #111112;
+    --muted: #a1a1a6;
+    --subtle: #8e8e94;
+    --bar: #242426;
+    --money-bar: #225c30;
+    --chart-1: #ededee;
+    --chart-2: #a1a1a6;
+    --chart-3: #77777c;
+    --chart-4: #57575b;
+    --chart-5: #3f3f43;
+    --dot: #3c3c40;
+    --money: #34d05e;
+    --warn: #ff9a4d;
+    color-scheme: dark;
+  }
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    @apply bg-app font-medium text-ink;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ink;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-line bg-card;
+  }
+  .input {
+    @apply h-9 w-full rounded-lg border border-line bg-card px-3 text-sm font-medium text-ink placeholder:text-muted focus:border-ink focus:ring-2 focus:ring-ink/15 focus:outline-none;
+  }
+  textarea.input {
+    height: auto;
+    padding-block: 0.5rem;
+  }
+  /* The browser's own arrow ignores the padding and sits on the right edge, so selects draw their own. */
+  select.input {
+    appearance: none;
+    padding-right: 2.25rem;
+    text-overflow: ellipsis;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2371717a' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+    background-position: right 0.75rem center;
+    background-repeat: no-repeat;
+    background-size: 1rem 1rem;
+  }
+  @media (forced-colors: active) {
+    select.input {
+      appearance: auto;
+      background-image: none;
+    }
+  }
+  .label {
+    @apply mb-1.5 block text-sm font-medium text-ink;
+  }
+  .help {
+    @apply mt-1.5 text-[13px] text-muted;
+  }
+  .code {
+    @apply rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[0.85em] text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200;
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.scrollbar-thin {
+  scrollbar-width: thin;
+}
+
+@keyframes pulse-ring {
+  0% { transform: scale(0.8); opacity: 0.8; }
+  100% { transform: scale(2.2); opacity: 0; }
+}
+.live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: pulse-ring 1.6s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+.drawer {
+  animation: drawer-in 180ms cubic-bezier(0.2, 0, 0, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer {
+    animation: none;
+  }
+}

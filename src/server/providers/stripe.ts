@@ -1,0 +1,401 @@
+import { intervalDays, intervalFromPeriod, parseInterval, type BillingInterval } from "../lib/billing";
+import { hmacHex, safeEqual } from "../lib/crypto";
+import { isValidClientId } from "../lib/ids";
+import type { NormalizedGoal, NormalizedPayment, PaymentLink } from "../services/payments";
+import type { ImportPage, PaymentProvider, ProviderResult, WebhookRequest } from "./types";
+import { num, parseJson, pickSessionId, pickVisitorId, str, toMs } from "./util";
+
+type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const TOLERANCE_SECONDS = 600;
+
+export async function verifyStripeSignature(rawBody: string, signatureHeader: string | null, secret: string | undefined, now = Date.now()) {
+  if (!signatureHeader || !secret) return false;
+  const parts = signatureHeader.split(",").map((p) => p.trim().split("="));
+  const t = parts.find(([k]) => k === "t")?.[1];
+  const v1 = parts.filter(([k]) => k === "v1").map(([, v]) => v);
+  if (!t || !/^\d{1,12}$/.test(t) || !v1.length) return false;
+  if (Math.abs(now / 1000 - Number(t)) > TOLERANCE_SECONDS) return false;
+  const expected = await hmacHex("SHA-256", secret.trim(), `${t}.${rawBody}`);
+  return v1.some((sig) => safeEqual(sig, expected));
+}
+
+/** Subscription metadata lives in different places depending on the Stripe API version. */
+function invoiceMetadata(invoice: Obj): Obj[] {
+  return [
+    invoice.metadata,
+    invoice.subscription_details?.metadata,
+    invoice.parent?.subscription_details?.metadata,
+    invoice.lines?.data?.[0]?.metadata,
+  ].filter(Boolean);
+}
+
+const isProration = (l: Obj) => !!(l.proration ?? l.parent?.subscription_item_details?.proration ?? l.parent?.invoice_item_details?.proration);
+const isOneOff = (l: Obj) => l.type === "invoiceitem" || l.parent?.type === "invoice_item_details";
+/** The first interval that the lines' prices tell. Only API versions before 2025-03-31 have it. */
+const recurringInterval = (lines: Obj[]) =>
+  lines.map((l) => l.price?.recurring ?? l.plan).map((r?: Obj) => parseInterval(r?.interval, r?.interval_count)).find(Boolean) ?? null;
+
+/**
+ * The billing interval of a subscription invoice, from the plan's own line: its price's recurring interval, or (since
+ * API version 2025-03-31, which leaves the price out) the period the line covers.
+ *
+ * Every line has a period, but only a whole one tells the interval. A mid-cycle change adds lines for the rest of the
+ * old period, a trial a free line for its length, and a setup fee no period at all. When only such lines are there the
+ * interval is null, and MRR uses that of the subscription's other payments (or partialLink's). The longest line wins, because
+ * usage can be billed for part of the plan's period.
+ *
+ * A first invoice is the exception: with a fixed billing date its only line is marked as partial, but the amount is for
+ * the period it covers, however long.
+ */
+function invoiceInterval(invoice: Obj): BillingInterval | null {
+  const lines: Obj[] = (invoice.lines?.data ?? []).filter(Boolean);
+  if (!lines.length) return intervalFromPeriod(invoice.period_start, invoice.period_end);
+  const whole = lines.filter((l) => !isProration(l) && !isOneOff(l));
+  const partial = lines.filter((l) => isProration(l) && !(l.amount < 0));
+  const longest = (from: Obj[]) =>
+    from
+      .filter((l) => l.amount !== 0)
+      .map((l) => intervalFromPeriod(l.period?.start, l.period?.end))
+      .reduce((a, b) => (a && (!b || intervalDays(a) >= intervalDays(b)) ? a : b), null);
+  const known = recurringInterval(whole) ?? longest(whole);
+  return known ?? (invoice.billing_reason === "subscription_create" ? (recurringInterval(partial) ?? longest(partial)) : null);
+}
+
+/** For an invoice that bills only the rest of a period, after a mid-cycle change: what MRR needs to count the plan in full. */
+function partialLink(invoice: Obj): PaymentLink | null {
+  const lines: Obj[] = (invoice.lines?.data ?? []).filter(Boolean);
+  const subscriptionId = invoiceSubscription(invoice);
+  // A webhook carries the first lines only. A renewal can list a whole period of small changes before the plan itself.
+  if (!subscriptionId || !lines.some(isProration) || !lines.every((l) => isProration(l) || isOneOff(l)) || invoice.lines.has_more) return null;
+  if (invoice.billing_reason === "subscription_cycle" || invoiceInterval(invoice)) return null;
+  const total = num(invoice.total) ?? 0;
+  const taxes: Obj[] = invoice.total_taxes ?? invoice.total_tax_amounts ?? [];
+  // The plan's price leaves out only tax that is added on top of it.
+  const added = taxes.filter((t) => t.tax_behavior === "exclusive" || t.inclusive === false).reduce((n, t) => n + (num(t.amount) ?? 0), 0);
+  return {
+    transactionId: invoice.id,
+    subscriptionId,
+    partialTax: total > added && added > 0 ? total / (total - added) : 1,
+    planInterval: recurringInterval(lines.filter((l) => isProration(l) && !(l.amount < 0))),
+  };
+}
+
+function invoiceSubscription(invoice: Obj): string | null {
+  return str(invoice.subscription) ?? str(invoice.parent?.subscription_details?.subscription) ?? null;
+}
+
+/** How often all of a subscription's items bill, or null when they differ. */
+function planInterval(sub: Obj): BillingInterval | null {
+  const all: (BillingInterval | null)[] = (sub.items?.data ?? []).map((i: Obj) => parseInterval(i.price?.recurring?.interval, i.price?.recurring?.interval_count));
+  return all.length && all.every((i) => i && i.unit === all[0]?.unit && i.count === all[0].count) ? all[0] : null;
+}
+
+/**
+ * What a subscription costs per billing period, or null when it can't be told: usage-based or tiered prices, discounts, a
+ * price's amount in another currency, or a change that waits for its payment (`pending_if_incomplete`).
+ */
+function planAmount(sub: Obj): number | null {
+  const items: Obj[] = sub.items?.data ?? [];
+  if (!items.length || sub.items?.has_more || sub.discount || sub.discounts?.length || sub.pending_update) return null;
+  if (!planInterval(sub)) return null;
+  let total = 0;
+  for (const item of items) {
+    const price: Obj = item.price ?? {};
+    if (item.discounts?.length || (sub.currency && price.currency && price.currency !== sub.currency)) return null;
+    if (price.recurring?.usage_type === "metered" || typeof price.unit_amount !== "number" || price.transform_quantity) return null;
+    total += price.unit_amount * (num(item.quantity) ?? 1);
+  }
+  return total;
+}
+
+/**
+ * What a subscription's update says about the invoice it just got: whether that ends a free trial, and the plan's full
+ * price, which an invoice for part of a period doesn't show. Stripe creates that invoice before anyone pays it.
+ */
+function invoiceLink(sub: Obj, previous: Obj, at: unknown): PaymentLink | null {
+  const invoice = str(sub.latest_invoice);
+  const id = str(sub.id);
+  // A change that waited for its payment is applied by a later update, without a new invoice.
+  if (!invoice || !id || !("latest_invoice" in previous || previous.pending_update)) return null;
+  // A trial given long after the start only moves a paying subscription's billing date.
+  const firstTrial = !((num(sub.trial_start) ?? 0) - (num(sub.created) ?? Infinity) > 86_400);
+  return {
+    transactionId: invoice,
+    subscriptionId: id,
+    trialEndedAt: previous.status === "trialing" && sub.status !== "canceled" && firstTrial ? (toMs(sub.trial_end) ?? toMs(at)) : null,
+    planAmount: planAmount(sub),
+    planInterval: planInterval(sub),
+  };
+}
+
+function fromCheckoutSession(s: Obj): NormalizedPayment | null {
+  if (s.payment_status && s.payment_status !== "paid") return null;
+  return s.amount_total ? checkoutSession(s) : null;
+}
+
+/** A Checkout Session, whether it's paid or not. */
+function checkoutSession(s: Obj): NormalizedPayment {
+  const visitor = pickVisitorId(s.metadata) ?? (isValidClientId(s.client_reference_id) ? s.client_reference_id : null);
+  return {
+    provider: "stripe",
+    transactionId: s.mode === "subscription" ? (str(s.invoice) ?? s.id) : (str(s.payment_intent) ?? s.id),
+    type: "new",
+    amount: s.amount_total ?? 0,
+    currency: String(s.currency || "usd").toUpperCase(),
+    timestamp: toMs(s.created),
+    visitorId: visitor,
+    sessionId: pickSessionId(s.metadata),
+    customerId: str(s.customer),
+    email: s.customer_details?.email ?? s.customer_email ?? null,
+    name: s.customer_details?.name ?? null,
+    ref: s.id,
+    subscriptionId: str(s.subscription),
+    origin: "checkout",
+  };
+}
+
+function fromInvoice(inv: Obj, eventCreated?: number): NormalizedPayment | null {
+  const subscription = invoiceSubscription(inv);
+  // One-off invoices are created by Checkout (counted via checkout.session.completed) or sent manually.
+  if (!subscription) return null;
+  const amount = num(inv.amount_paid) ?? 0;
+  if (amount <= 0) return null;
+  const reason = String(inv.billing_reason || "");
+  const isNew = reason === "subscription_create" || reason === "manual";
+  const meta = invoiceMetadata(inv);
+  return {
+    provider: "stripe",
+    transactionId: inv.id,
+    type: isNew ? "new" : "renewal",
+    amount,
+    currency: String(inv.currency || "usd").toUpperCase(),
+    timestamp: toMs(inv.status_transitions?.paid_at) ?? toMs(eventCreated) ?? toMs(inv.created),
+    visitorId: pickVisitorId(...meta),
+    sessionId: pickSessionId(...meta),
+    customerId: str(inv.customer),
+    email: inv.customer_email ?? null,
+    name: inv.customer_name ?? null,
+    subscriptionId: subscription,
+    interval: invoiceInterval(inv),
+    description: inv.lines?.data?.[0]?.description ?? null,
+  };
+}
+
+export function parseStripeEvent(event: Obj): ProviderResult {
+  const type = String(event.type || "");
+  const obj: Obj = event.data?.object ?? {};
+  const payments: NormalizedPayment[] = [];
+  const goals: NormalizedGoal[] = [];
+  const links: PaymentLink[] = [];
+
+  switch (type) {
+    case "checkout.session.completed":
+    case "checkout.session.async_payment_succeeded": {
+      if (obj.status && obj.status !== "complete") return { payments, ignored: "checkout not complete" };
+      const p = fromCheckoutSession(obj);
+      const visitor = pickVisitorId(obj.metadata) ?? (isValidClientId(obj.client_reference_id) ? obj.client_reference_id : null);
+      if (!p) {
+        if (obj.mode === "subscription" && (obj.amount_total === 0 || obj.payment_status === "no_payment_required")) {
+          goals.push({ name: "free_trial", visitorId: visitor, customerId: str(obj.customer), email: obj.customer_details?.email ?? null, ref: obj.id });
+          return { payments, goals };
+        }
+        return { payments, ignored: "unpaid or zero-amount checkout" };
+      }
+      payments.push(p);
+      break;
+    }
+    case "invoice.paid":
+    case "invoice.payment_succeeded": {
+      const p = fromInvoice(obj, event.created);
+      if (!p) return { payments, ignored: "not a paid subscription invoice" };
+      // A subscription started in Checkout also sends checkout.session.completed, which then has the last word.
+      if (p.type === "new") p.origin = obj.billing_reason === "manual" ? "invoice" : "no_checkout";
+      payments.push(p);
+      const link = partialLink(obj);
+      if (link) links.push(link);
+      break;
+    }
+    case "invoice_payment.paid": {
+      // Since API version 2025-03-31 a refund names only the PaymentIntent, and nothing else ties that to the invoice.
+      const invoice = str(obj.invoice);
+      const intent = str(obj.payment?.payment_intent);
+      if (!invoice || !intent) return { payments, ignored: "invoice not paid with a payment intent" };
+      return { payments, refs: [{ ref: intent, transactionId: invoice }] };
+    }
+    case "payment_intent.succeeded": {
+      // Custom flows (Elements / PaymentIntent API): only when the developer attached a visitor id.
+      const visitor = pickVisitorId(obj.metadata);
+      if (!visitor) return { payments, ignored: "payment intent without essy_visitor_id metadata" };
+      payments.push({
+        provider: "stripe",
+        transactionId: obj.id,
+        type: "new",
+        amount: num(obj.amount_received) ?? num(obj.amount) ?? 0,
+        currency: String(obj.currency || "usd").toUpperCase(),
+        timestamp: toMs(obj.created),
+        visitorId: visitor,
+        sessionId: pickSessionId(obj.metadata),
+        customerId: str(obj.customer),
+        email: obj.receipt_email ?? null,
+        description: obj.description ?? null,
+      });
+      break;
+    }
+    case "charge.refunded": {
+      const refunded = num(obj.amount_refunded) ?? 0;
+      if (refunded <= 0) return { payments, ignored: "nothing refunded" };
+      payments.push({
+        provider: "stripe",
+        transactionId: `refund_${obj.id}`,
+        type: "refund",
+        amount: refunded,
+        currency: String(obj.currency || "usd").toUpperCase(),
+        timestamp: toMs(event.created) ?? toMs(obj.created),
+        visitorId: pickVisitorId(obj.metadata),
+        customerId: str(obj.customer),
+        email: obj.billing_details?.email ?? obj.receipt_email ?? null,
+        relatedTransactionId: str(obj.invoice) ?? str(obj.payment_intent),
+        cumulative: true,
+      });
+      break;
+    }
+    case "customer.subscription.created": {
+      if (obj.status === "trialing") {
+        goals.push({ name: "trial_started", visitorId: pickVisitorId(obj.metadata), customerId: str(obj.customer) });
+      }
+      break;
+    }
+    case "customer.subscription.updated": {
+      const prev = event.data?.previous_attributes ?? {};
+      const link = invoiceLink(obj, prev, event.created);
+      if (link) links.push(link);
+      if (obj.cancel_at_period_end && prev.cancel_at_period_end === false) {
+        goals.push({ name: "subscription_cancel_scheduled", visitorId: pickVisitorId(obj.metadata), customerId: str(obj.customer) });
+      } else if (prev.status === "trialing" && obj.status === "active") {
+        goals.push({ name: "trial_converted", visitorId: pickVisitorId(obj.metadata), customerId: str(obj.customer) });
+      }
+      break;
+    }
+    case "customer.subscription.deleted": {
+      goals.push({ name: "subscription_ended", visitorId: pickVisitorId(obj.metadata), customerId: str(obj.customer) });
+      break;
+    }
+    default:
+      return { payments, ignored: `unhandled event ${type}` };
+  }
+  return { payments, goals, links };
+}
+
+async function stripeGet(key: string, path: string): Promise<Obj> {
+  const res = await fetch(`https://api.stripe.com/v1/${path}`, {
+    headers: { Authorization: `Bearer ${key}`, "Stripe-Version": "2024-06-20" },
+  });
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Stripe API error ${res.status}: ${body.slice(0, 300)}`);
+  }
+  return res.json() as Promise<Obj>;
+}
+
+export const stripe: PaymentProvider = {
+  id: "stripe",
+  name: "Stripe",
+  website: "https://stripe.com",
+  description:
+    "Checkout Sessions, Payment Links, subscriptions (renewals included), PaymentIntents and refunds. Pass the visitor id as metadata, or let the tracker tag Payment Links and detect the checkout success page automatically.",
+  fields: [
+    {
+      key: "webhookSecret",
+      label: "Webhook signing secret",
+      type: "password",
+      required: true,
+      placeholder: "whsec_...",
+      secret: true,
+      help: "Stripe Dashboard → Developers → Webhooks → your endpoint → Signing secret.",
+    },
+    {
+      key: "apiKey",
+      label: "Restricted API key (for importing past payments and testing your checkout)",
+      type: "password",
+      placeholder: "rk_live_...",
+      secret: true,
+      help: "Read-only access to Checkout Sessions, Invoices and Charges is enough.",
+    },
+  ],
+  events: [
+    "checkout.session.completed",
+    "checkout.session.async_payment_succeeded",
+    "invoice.paid",
+    "invoice_payment.paid",
+    "payment_intent.succeeded",
+    "charge.refunded",
+    "customer.subscription.created",
+    "customer.subscription.updated",
+    "customer.subscription.deleted",
+  ],
+  metadataHint: "metadata: { essy_visitor_id, essy_session_id }",
+
+  marksTests: true,
+
+  async verify(req: WebhookRequest, config) {
+    return verifyStripeSignature(req.rawBody, req.headers.get("stripe-signature"), config.webhookSecret);
+  },
+
+  async parse(req: WebhookRequest) {
+    const event = parseJson<Obj>(req.rawBody);
+    if (!event) return { payments: [], ignored: "invalid JSON" };
+    return { ...parseStripeEvent(event), test: event.livemode === false };
+  },
+
+  async lastCheckout(config, since) {
+    if (!config.apiKey) throw new Error("A Stripe API key is required to look for checkouts.");
+    const list = await stripeGet(config.apiKey, `checkout/sessions?limit=20&created[gte]=${Math.floor(since / 1000)}`);
+    // Newest first. One that only saves a card isn't a sale.
+    const s = ((list.data ?? []) as Obj[]).find((x) => x.mode !== "setup");
+    return s ? { ...checkoutSession(s), test: s.livemode === false } : null;
+  },
+
+  async importHistory(config, cursor): Promise<ImportPage> {
+    const key = config.apiKey;
+    if (!key) throw new Error("A Stripe API key is required to import past payments.");
+    // cursor format: "<phase>:<starting_after>" where phase is sessions | invoices | charges
+    const [phase = "sessions", after] = (cursor ?? "sessions:").split(":");
+    if (!["sessions", "invoices", "charges"].includes(phase)) throw new Error("Invalid import cursor");
+    const qs = `limit=100${after ? `&starting_after=${encodeURIComponent(after)}` : ""}`;
+    const payments: NormalizedPayment[] = [];
+    const links: PaymentLink[] = [];
+    let list: Obj;
+    if (phase === "sessions") {
+      list = await stripeGet(key, `checkout/sessions?${qs}&status=complete`);
+      for (const s of list.data ?? []) {
+        if (s.mode === "subscription") continue; // counted through invoices
+        const p = fromCheckoutSession(s);
+        if (p) payments.push({ ...p, test: s.livemode === false });
+      }
+    } else if (phase === "invoices") {
+      list = await stripeGet(key, `invoices?${qs}&status=paid`);
+      for (const inv of list.data ?? []) {
+        const p = fromInvoice(inv);
+        const test = inv.livemode === false;
+        const link = p && partialLink(inv);
+        if (p) payments.push({ ...p, test });
+        if (link) links.push({ ...link, test });
+      }
+    } else {
+      list = await stripeGet(key, `charges?${qs}`);
+      for (const ch of list.data ?? []) {
+        if (!ch.amount_refunded) continue;
+        const r = parseStripeEvent({ type: "charge.refunded", created: ch.created, data: { object: ch } });
+        payments.push(...r.payments.map((p) => ({ ...p, test: ch.livemode === false })));
+      }
+    }
+    const data = (list.data ?? []) as Obj[];
+    const last = data[data.length - 1]?.id;
+    let next: string | null = null;
+    if (list.has_more && last) next = `${phase}:${last}`;
+    else if (phase === "sessions") next = "invoices:";
+    else if (phase === "invoices") next = "charges:";
+    return { payments, links, account: str(data.find((x) => x.account_name)?.account_name), nextCursor: next };
+  },
+};

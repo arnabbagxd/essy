@@ -1,0 +1,81 @@
+# Essy with PostgreSQL. Start with: docker compose -f docker-compose.postgres.yml up -d --build
+services:
+  essy:
+    image: essy
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      DATABASE_URL: postgres://essy:${POSTGRES_PASSWORD:-essy}@db:5432/essy
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      ESSY_SECRET: ${ESSY_SECRET:-}
+      ESSY_PRO_URL: ${ESSY_PRO_URL:-}
+      PROVISIONING_SECRET: ${PROVISIONING_SECRET:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_ADS_CONNECT: ${GOOGLE_ADS_CONNECT:-}
+      META_ADS: ${META_ADS:-}
+      GOOGLE_OAUTH_PROXY_URL: ${GOOGLE_OAUTH_PROXY_URL:-}
+      GOOGLE_OAUTH_PROXY_CLIENT_ID: ${GOOGLE_OAUTH_PROXY_CLIENT_ID:-}
+      GOOGLE_OAUTH_PROXY_CLIENT_SECRET: ${GOOGLE_OAUTH_PROXY_CLIENT_SECRET:-}
+      DISABLE_SIGNUP: ${DISABLE_SIGNUP:-false}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      ESSY_EMAIL_FROM: ${ESSY_EMAIL_FROM:-}
+      DATABASE_POOL_SIZE: ${DATABASE_POOL_SIZE:-}
+      DATABASE_STATEMENT_TIMEOUT: ${DATABASE_STATEMENT_TIMEOUT:-}
+      ALERT_EMAILS_MEMBERS_ONLY: ${ALERT_EMAILS_MEMBERS_ONLY:-}
+      RETENTION_DAYS: ${RETENTION_DAYS:-}
+      REPLAY_DIR: ${REPLAY_DIR:-/data/recordings}
+      REPLAY_S3_ENDPOINT: ${REPLAY_S3_ENDPOINT:-}
+      REPLAY_S3_BUCKET: ${REPLAY_S3_BUCKET:-}
+      REPLAY_S3_REGION: ${REPLAY_S3_REGION:-}
+      REPLAY_S3_ACCESS_KEY_ID: ${REPLAY_S3_ACCESS_KEY_ID:-}
+      REPLAY_S3_SECRET_ACCESS_KEY: ${REPLAY_S3_SECRET_ACCESS_KEY:-}
+      REPLAY_PREFIX: ${REPLAY_PREFIX:-}
+      REPLAY_MONTHLY_MAX: ${REPLAY_MONTHLY_MAX:-}
+      RAW_MAX_GB: ${RAW_MAX_GB:-}
+      ARCHIVE_DIR: ${ARCHIVE_DIR:-}
+      SITE_CHECKS: ${SITE_CHECKS:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      BASE_PATH: ${BASE_PATH:-}
+      TRUST_FORWARDED_PREFIX: ${TRUST_FORWARDED_PREFIX:-}
+      TRACKER_URL: ${TRACKER_URL:-}
+      PROXY_AUTH_SECRET: ${PROXY_AUTH_SECRET:-}
+      PROXY_AUTH_HEADER: ${PROXY_AUTH_HEADER:-}
+      PROXY_AUTH_ISSUER: ${PROXY_AUTH_ISSUER:-}
+      PROXY_AUTH_AUDIENCE: ${PROXY_AUTH_AUDIENCE:-}
+      PROXY_LOGIN_URL: ${PROXY_LOGIN_URL:-}
+      PROXY_LOGOUT_URL: ${PROXY_LOGOUT_URL:-}
+      PROXY_ACCOUNT_URL: ${PROXY_ACCOUNT_URL:-}
+      GEOIP_DB: ${GEOIP_DB:-}
+      GEOIP_AUTO_DOWNLOAD: ${GEOIP_AUTO_DOWNLOAD:-}
+    volumes:
+      - essy-data:/data
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: essy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-essy}
+      POSTGRES_DB: essy
+    volumes:
+      - essy-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U essy"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  essy-data:
+  essy-postgres:

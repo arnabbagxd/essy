@@ -1,0 +1,188 @@
+import { useEffect, useState } from "react";
+import { api } from "../lib/api";
+import { useSite } from "../lib/context";
+import { useTrackerBase } from "./InstallGuide";
+import type { Site } from "../lib/types";
+import { Button, CodeBlock, ErrorBox, Field, Section, Tabs } from "./ui";
+
+const DOCS = "https://github.com/arnabbagxd/essy/blob/main/docs/tracking/";
+
+type Step = "install" | "screens" | "links";
+type Platform = "react-native" | "swift" | "android";
+const PLATFORMS: { value: Platform; label: string; guide: string }[] = [
+  { value: "react-native", label: "React Native", guide: "mobile-apps.md" },
+  { value: "swift", label: "iOS & macOS", guide: "ios-and-mac.md" },
+  { value: "android", label: "Android", guide: "android.md" },
+];
+
+/** Settings, Websites: the app ids allowed to send events, and the SDKs' setup. */
+export function MobileAppsSettings({ site }: { site: Site }) {
+  const { reloadSite } = useSite();
+  const [ids, setIds] = useState((site.settings.appIds ?? []).join("\n"));
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/api/sites/${site.id}`, { method: "PATCH", body: { settings: { appIds: ids.split(/[\s,]+/).filter(Boolean) } } });
+      reloadSite();
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const [step, setStep] = useState<Step>("install");
+  const [platform, setPlatform] = useState<Platform>("react-native");
+  useEffect(() => setIds((site.settings.appIds ?? []).join("\n")), [site.settings.appIds]);
+  const appId = site.settings.appIds?.[0] ?? "com.example.app";
+  const trackerBase = useTrackerBase();
+
+  const android: Record<"install" | "screens", string> = {
+    install: `// app/build.gradle.kts (the guide says where the library comes from)
+implementation("io.github.arnabbagxd:essy-android:0.1.0")
+
+// Your Application class, named in AndroidManifest.xml
+import android.app.Application
+import io.github.arnabbagxd.essy.Essy
+
+class ExampleApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Essy.start(this, "${trackerBase}", "${site.id}")
+    }
+}`,
+    screens: `// Jetpack Navigation in Compose: every screen is recorded
+import io.github.arnabbagxd.essy.trackScreens
+
+val navController = rememberNavController()
+LaunchedEffect(navController) { navController.trackScreens() }
+
+// Without it, in onResume or a LaunchedEffect
+Essy.screen("Settings")
+
+// Goals and users, as on the website
+Essy.track("subscribed", mapOf("plan" to "pro"))
+Essy.identify(userId = "usr_123", email = "jane@example.com")`,
+  };
+  const swift: Record<"install" | "screens", string> = {
+    install: `// Xcode: File → Add Package Dependencies → https://github.com/arnabbagxd/essy (branch main)
+import Essy
+import SwiftUI
+
+@main
+struct ExampleApp: App {
+    init() {
+        Essy.start(host: "${trackerBase}", websiteId: "${site.id}")
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .onOpenURL { Essy.handleURL($0) }  // links from the website
+        }
+    }
+}`,
+    screens: `// SwiftUI
+SettingsView().essyScreen("Settings")
+
+// UIKit and AppKit, in viewDidAppear
+Essy.screen("Settings")
+
+// Goals and users, as on the website
+Essy.track("subscribed", ["plan": "pro"])
+Essy.identify(userId: "usr_123", email: "jane@example.com")`,
+  };
+  const reactNative: Record<Step, string> = {
+    install: `# Not on npm yet. Copy the folder packages/react-native from Essy's source code
+# (https://github.com/arnabbagxd/essy) into your app's project, as essy-react-native. Then:
+npx expo install ./essy-react-native @react-native-async-storage/async-storage react-native-get-random-values
+# or, without Expo:
+#     npm install ./essy-react-native @react-native-async-storage/async-storage react-native-get-random-values
+#     npx pod-install   (React Native before 0.81: the guide has the versions to install)
+# Then build the app again.
+
+// App.tsx, once at startup
+import Essy from "essy-react-native";
+
+Essy.init({
+  host: "${trackerBase}",
+  websiteId: "${site.id}",
+  appId: "${appId}",
+  appVersion: "1.0.0",
+});`,
+    screens: `// React Navigation: every screen is recorded
+import { createNavigationContainerRef, NavigationContainer } from "@react-navigation/native";
+
+const navigationRef = createNavigationContainerRef();
+<NavigationContainer ref={navigationRef} {...Essy.navigation(navigationRef)}>
+
+// Expo Router (app/_layout.tsx)
+const pathname = usePathname();
+useEffect(() => { Essy.screen(pathname); }, [pathname]);
+
+// Goals and users, as on the website
+Essy.track("subscribed", { plan: "pro" });
+Essy.identify({ user_id: "usr_123", email: "jane@example.com" });`,
+    links: `<!-- On the website: links into the app carry the visitor, so funnels and revenue span both -->
+<a id="open-app" href="https://${site.domain}/app/open">Open the app</a>
+<a id="get-android" href="https://play.google.com/store/apps/details?id=${appId}">Get it on Google Play</a>
+<script>
+  const ids = () => ({ _or_vid: essy.visitorId(), _or_sid: essy.sessionId() });
+  document.getElementById("open-app").addEventListener("click", (e) => {
+    const url = new URL(e.currentTarget.href);
+    for (const [k, v] of Object.entries(ids())) url.searchParams.set(k, v);
+    e.currentTarget.href = url;
+  });
+  // Google Play hands the referrer to the app after the install.
+  document.getElementById("get-android").addEventListener("click", (e) => {
+    const url = new URL(e.currentTarget.href);
+    url.searchParams.set("referrer", new URLSearchParams(ids()).toString());
+    e.currentTarget.href = url;
+  });
+</script>`,
+  };
+
+  const code = step === "links" || platform === "react-native" ? reactNative[step] : { swift, android }[platform][step];
+
+  return (
+    <Section
+      title="Mobile apps"
+      description={
+        <>
+          Track an iPhone, iPad, Mac, Android, React Native or Expo app on this website's dashboard, and follow visitors from the website into the app.{" "}
+          <a className="text-ink underline" href={DOCS + PLATFORMS.find((p) => p.value === platform)!.guide} target="_blank" rel="noreferrer">
+            App guide
+          </a>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="App ids" help="The bundle id (iOS, macOS) and Android package name of each app, one per line. Events from other apps are ignored.">
+          <textarea className="input min-h-[64px] font-mono text-xs" value={ids} onChange={(e) => setIds(e.target.value)} placeholder="com.example.app" />
+        </Field>
+        {!!error && <ErrorBox error={error} />}
+        <Button variant="primary" loading={busy} onClick={save}>
+          {saved ? "Saved" : "Save app ids"}
+        </Button>
+        <div className="space-y-3 pt-2">
+          <Tabs tabs={PLATFORMS} value={platform} onChange={(v) => setPlatform(v as Platform)} />
+          <Tabs
+            tabs={[
+              { value: "install", label: "Install" },
+              { value: "screens", label: "Screens & goals" },
+              { value: "links", label: "Website → app" },
+            ]}
+            value={step}
+            onChange={(v) => setStep(v as Step)}
+          />
+          <CodeBlock code={code} />
+        </div>
+      </div>
+    </Section>
+  );
+}

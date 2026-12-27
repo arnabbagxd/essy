@@ -1,0 +1,133 @@
+# Revenue attribution
+
+Essy links each payment to the visitor who made it when it can find them, then credits the traffic source, campaign, landing page, country and device of that visitor's visit. You get revenue, conversion rate and revenue per visitor next to every row of the dashboard — not just traffic.
+
+## How a payment finds its visitor
+
+The tracking script gives each visitor an id, stored in the first-party cookie `essy_visitor_id` (and the session in `essy_session_id`). When a payment arrives, Essy looks for that id, in this order:
+
+1. **Checkout metadata** — the id you attached when creating the checkout (`metadata.essy_visitor_id`, Lemon Squeezy `custom_data`, Paddle `custom_data`, Shopify cart attributes…). `datafast_visitor_id` is accepted too.
+2. **Automatic tagging** — the tracker adds the visitor id to Stripe Payment Links (`client_reference_id`), Lemon Squeezy checkout links and Gumroad links, and to Shopify carts.
+3. **Success-page detection** — when the visitor lands back on your site with `?session_id=cs_…` (Stripe Checkout), `?checkout_id=…` (Polar, Creem) or `?payment_id=…&status=succeeded` (Dodo), the tracker reports it and Essy links the payment — even if the webhook arrived first, as long as the payment is less than 2 hours old.
+4. **Returning customers** — a refund reuses the visitor of the payment it refunds; otherwise renewals and refunds reuse the first visitor linked to the customer (`customer_id`), from their earliest attributed payment.
+5. **Email** — if you call `essy("identify", { email })` or `essy("payment", { email })`, payments with that email are linked: those that arrive later, and unattributed ones from the last 2 hours ([server-side identify](../api/README.md#identify) reaches older ones too). `identify` sets the visitor's email (replacing an earlier one); `payment` only records it when the visitor has no email yet. If several visitors claim the same email and no earlier payment with that email is linked yet, a payment that only matches by email stays unattributed rather than guessing.
+
+An id from the checkout (steps 1 and 2) only counts when the tracker has seen that visitor on your website. Apps often put their own user id in Stripe's `client_reference_id` or a `visitor_id` metadata key; Essy then falls back to steps 3–5 instead of trusting an id it has never seen. A success page that reports the checkout also replaces such an id later, whenever it arrives.
+
+Payments that can't be linked still count toward totals and show as **Unattributed**. In the list of payments, members see the reason instead.
+
+Essy keeps which of these found the visitor, as `match_method` in the [API](../api/README.md#get-payments): `checkout` (1 and 2), `success_page`, `refund`, `customer`, `earlier_sale` (an earlier payment with the same email) or `email`, and `chosen` or `by_hand` for [what you set yourself](#set-a-source-by-hand). `unknown` means the payment was linked before Essy kept this.
+
+## Why a payment has no source
+
+For a payment that isn't credited to a visit, the API gives the reason as `match_reason`:
+
+| Reason | What it means | What helps |
+|---|---|---|
+| `before_script` | Essy hadn't seen any visit to your website when the sale was made, or when its subscription started. | Nothing for sales from before the installation. For a new sale, [check the script](../guides/troubleshooting.md#no-data-at-all). |
+| `no_visitor_id` | The checkout carried no visitor id, and no success page reported it. | Pass `essy_visitor_id` at checkout, or add the checkout id to your success URL ([provider guides](#providers)). |
+| `script_blocked` | The same, but most of the provider's other recent sales did carry an id. The buyer's browser probably blocked the script. | A [proxy](../tracking/proxy.md). |
+| `unknown_visitor_id` | The checkout sent an id this website has never seen as a visitor, often the app's own user id. | Pass the value of the `essy_visitor_id` cookie as well. |
+| `no_visit` | The visitor is known, but not from a visit before the sale. | Make sure the script runs on the pages people see before they pay. |
+| `visit_deleted` | The visit has been deleted since (`RETENTION_DAYS`). | Keep visits for longer. |
+| `erased` | You [erased the buyer](../features/dashboard.md#erasing-a-person). | |
+| `shared_email` | Several visitors have the buyer's email, so Essy doesn't pick one. | Pass the visitor id at checkout. |
+| `outside_website` | The provider says it was an invoice, a point-of-sale order or an order made by hand (Stripe, Shopify, WooCommerce), or [you said so](#set-a-source-by-hand). | Nothing: no visit led to it. |
+| `no_checkout` | A Stripe subscription that didn't start in Stripe Checkout. | Put `essy_visitor_id` in the subscription's metadata when your code creates it. |
+| `earlier_sale_untraced` | A renewal or refund of a sale that has no source itself. | Look at the first sale. |
+| `earlier_sale_missing` | A renewal or refund of a sale Essy doesn't have, or a charge that follows a free trial. | Import your payment history, if your provider allows it. For trials, put `essy_visitor_id` in the subscription's metadata. |
+| `cookieless` | The website is in cookieless mode, so there's no id to pass, and nothing else told who paid. | The success page, or the buyer's email ([details](../guides/troubleshooting.md#payments-appear-as-unattributed)). |
+| `unknown` | What's stored doesn't tell. | |
+
+A customer's payments follow each other. Once one of them is linked to a visit, the others at the same provider are too, if the customer had visited before they paid: a renewal that arrived before its first sale, or earlier sales from before your checkout passed the id. Only a visitor that the checkout or its success page named decides over the others, never an email alone. A refund goes to the visit of the sale it gives back. When it isn't clear which sale that was, it stays without a source.
+
+Imported payments, and those stored before Essy kept this, are filled in in the background, as far as the stored data still tells (about 14,000 payments without a source a day). Until then both fields are empty.
+
+### Set a source by hand
+
+In **Revenue**, click the reason under a sale without a source. Admins who can see revenue can say where it came from:
+
+- **Use this visit**: Essy lists up to five visits the sale may have come from, and what speaks for each: the visitor gave the buyer's email, has the user id your checkout sent, or was on your website in the 20 minutes before the sale. It isn't sure about any of them, so nothing is linked until you pick one.
+- **Set source**: name the source yourself, such as a podcast. Your reports then show it like any other source, but not as a visit.
+- **It wasn't sold on my website**: the sale no longer lowers your percentage.
+
+The customer's renewals and refunds follow, and with a visit or a source also their other sales without one. A refund only follows if your provider says which sale or customer it belongs to. The sale is marked **Set by hand**. **Undo** takes everything back.
+
+## Revenue traced
+
+**Revenue traced** is the share of your revenue that Essy credits to a visit by itself. It says how well your set-up works. You see it on the Dashboard and in **Revenue**, with what the rest is made of and how to fix it. It's also in the [API](../api/README.md#get-analyticstraced) and over MCP.
+
+It covers first payments and renewals. Refunds don't count, and filters don't change it. A sale that came from a direct visit counts as traced: Essy knows the visit.
+
+Some sales don't say how well your set-up works, so the share leaves them out and shows them apart:
+
+- **From before Essy**: sales made before the script saw its first visit, and renewals of subscriptions that started before it.
+- **Not sold on your website**: what the provider says was an invoice, a point-of-sale order or an order made by hand, and what you said wasn't sold there.
+- **Source set by hand**: you named the source or picked the visit, also for the renewals that follow. The share only says what Essy links by itself.
+- **Not checked yet**: after upgrading, older payments that Essy hasn't looked at yet.
+
+Members who can't see revenue don't see it, and neither do share links.
+
+## Test payments
+
+Payments made in your payment provider's test mode aren't revenue, so they stay out of every report, and so do test trials and subscriptions. They still show whether your checkout works: **Settings → Connections → Payments** says for each connection whether its last test payment was linked to a visit, and if not, why. Test payments are kept for 30 days, without the amount, the name or the email. So if you link buyers by email alone, a real sale can be linked where a test isn't.
+
+- **Stripe, Lemon Squeezy, Creem, Shopify, Gumroad and Paystack** say which payments are tests. When they don't say, the payment counts.
+- **Paddle, Polar, Dodo Payments, Razorpay, WooCommerce and custom webhooks** don't. For a test or sandbox account, make a separate connection and turn on **This is a test or sandbox account**.
+
+For a staging website, turn on **Count test payments as revenue** in **Settings → Websites**.
+
+Test payments recorded before Essy told them apart stay in your reports, and a later refund of one still counts.
+
+## Attribution models
+
+Choose per website in **Settings → Websites** (applies retroactively):
+
+| Model | Credit goes to |
+|---|---|
+| **Last non-direct touch** (default) | The most recent visit before the payment that came from a real source (search, social, campaign, referral…). Direct visits — e.g. a customer typing your URL to log in — don't steal the credit. |
+| **Last touch** | The most recent visit before the payment. |
+| **First touch** | The visitor's very first visit. |
+
+In every model, only visits that started before the payment get credit (with an hour of leeway for clock differences between your provider and the tracker).
+
+The **Customer lifetime value** report always groups customers by their first touch.
+
+## Money
+
+- Amounts are stored in the original currency and converted to the website currency with daily exchange rates (European Central Bank via frankfurter.dev, with fallbacks).
+- Revenue is the gross amount paid by the customer (including tax), consistently across providers.
+- **New** = first purchases and first subscription payments; **Renewals** = recurring charges; **Refunds** are subtracted from net revenue and inherit the original payment's attribution.
+- Every provider event is idempotent: retries and duplicate webhooks are recorded once.
+
+## Providers
+
+| Provider | Guide | Events | Import history |
+|---|---|---|---|
+| Stripe | [stripe.md](stripe.md) | Checkout, Payment Links, subscriptions, PaymentIntents, refunds | ✅ |
+| Lemon Squeezy | [lemonsqueezy.md](lemonsqueezy.md) | Orders, subscription renewals, refunds | ✅ |
+| Polar | [polar.md](polar.md) | Orders, renewals, refunds | ✅ (beta) |
+| Paddle (Billing) | [paddle.md](paddle.md) | Transactions, renewals, refunds/chargebacks | ✅ |
+| Shopify | [shopify.md](shopify.md) | Paid orders, refunds | |
+| Dodo Payments | [dodo.md](dodo.md) | Payments, renewals, refunds | ✅ (beta) |
+| Creem | [creem.md](creem.md) | Checkouts, subscription payments, refunds | |
+| Gumroad | [gumroad.md](gumroad.md) | Sales, memberships, refunds | |
+| Paystack | [paystack.md](paystack.md) | Charges, refunds | ✅ (beta) |
+| Razorpay | [razorpay.md](razorpay.md) | Payments, subscriptions, invoices, refunds | |
+| WooCommerce | [woocommerce.md](woocommerce.md) | Orders, refunds | |
+| **Any other system** | [custom-provider.md](custom-provider.md) | Configure JSON paths + signature for any webhook | |
+| **Your backend** | [Payments API](../api/README.md#payments) | `POST /api/v1/payments` | |
+
+You can connect several providers to the same website.
+
+## Setup in 3 steps
+
+1. **Settings → Connections → Payments → Connect** and choose your provider. The signing secret can be added after the webhook exists.
+2. Copy the **webhook URL** into your provider's dashboard and subscribe to the listed events, then paste the signing secret into Essy.
+3. Pass the visitor id at checkout (see each guide). Read it server-side from the `essy_visitor_id` cookie, or client-side with `window.essy.visitorId()`.
+
+The integration shows its status (**Receiving events**, or the last error such as an invalid signature) so you can verify the setup immediately. The Dashboard's [checklist](../guides/check-your-setup.md) shows whether your checkout passes the visitor id. Get notified of every sale on Slack, Discord, Telegram or email with **Settings → Alerts**.
+
+## Reserved goals
+
+Some providers also emit lifecycle goals you can use in funnels and alerts: `free_trial`, `trial_started`, `trial_converted`, `subscription_cancel_scheduled`, `subscription_ended`.

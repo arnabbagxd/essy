@@ -1,0 +1,21 @@
+{
+  "name": "essy-cli",
+  "version": "0.3.0",
+  "description": "Essy analytics in your terminal: visitors, revenue, profit, MRR, top pages and sources, app installs, page speed and what to fix on your website.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "essy": "index.mjs"
+  },
+  "files": ["index.mjs", "README.md", "CHANGELOG.md"],
+  "engines": {
+    "node": ">=18.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arnabbagxd/essy.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/arnabbagxd/essy/blob/main/docs/guides/cli.md",
+  "keywords": ["analytics", "revenue", "attribution", "cli", "terminal", "mrr", "self-hosted", "datafast", "plausible"]
+}

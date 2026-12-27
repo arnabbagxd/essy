@@ -1,0 +1,197 @@
+# Privacy and cookies
+
+Essy is self-hosted: the data goes to your server and nowhere else. This page explains what the script collects, what it stores in the browser, and the three tracking modes: cookies, cookieless, and cookieless until the visitor consents.
+
+*This is a technical description, not legal advice. Check your obligations (GDPR, ePrivacy, CCPA…) with someone qualified.*
+
+## What is collected
+
+For each visit, Essy records:
+
+| Data | Details |
+| --- | --- |
+| Page | Hostname and path. The query string is dropped, except UTM parameters and `ref` / `via` / `source`, which are stored on the session. |
+| Referrer | Origin and path of the referring page (no query string). Referrals from your own domains are ignored. |
+| Device | Browser and version, OS and version, device type (from the user agent and screen width), browser language. The raw user agent is not stored. |
+| Location | Country, region, city and approximate coordinates, derived from the IP address. |
+| Activity | Pageviews, engaged time (added to the session duration), outbound link clicks, goals and their properties. |
+| Page speed (only if you turn it on) | How long the page took to load and react, as counts per page, country, browser and device type, and the load time on the pageview. See [Page speed](page-speed.md). |
+| Session replay (only if you turn it on) | What the visitor saw and did: the page as it looked, with typed text, emails and digits hidden in the browser, and their clicks, scrolls and moves. See [Session replay](../features/session-replay.md#what-is-hidden). |
+| Script errors (only if you turn them on) | The first line of the error, the script's address, the page and the browser, as hourly totals without the visitor. Quoted text, emails and long numbers are removed in the browser. See [Script errors](page-errors.md). |
+| Heatmaps (only if you turn them on) | Where on a page the visitor clicked and how far down they got, without any text. Kept with the visitor for a week (two at most, if the server falls behind; less with a shorter `RETENTION_DAYS`), then only as totals per page and day. Now and then one visit sends a picture of the page, with the same things hidden as in a recording. See [Heatmaps](../features/heatmaps.md#privacy). |
+| Identity (only if you send it) | User id, name, email, avatar URL and custom properties from [`identify`](identify.md). |
+| Payments (only if you connect a provider) | Amount, currency, customer email/name and ids from your payment provider. |
+
+### The IP address is not stored
+
+Essy uses the IP address while it processes the request, for three things: geolocation, IP [exclusion rules](exclusions.md), and the anonymous visitor id in cookieless mode. It's never written to the database.
+
+### Geolocation
+
+Essy looks up the IP in a local database file. By default it downloads the free [DB-IP](https://db-ip.com) Lite City database (CC BY 4.0) into its data folder when the server starts and the file is missing or more than 35 days old. You can point it to your own DB-IP or MaxMind GeoLite2 `.mmdb` file, or turn off the download; see the [configuration options](../self-hosting/configuration.md). If no database is loaded, location headers from your host (Vercel, Netlify, CloudFront, Google Cloud, Cloudflare) are used when present.
+
+No IP address is sent to a third-party geolocation API.
+
+## Cookie mode (default)
+
+The default script (`/js/script.js`) sets two first-party cookies:
+
+| Cookie | Lifetime | Purpose |
+| --- | --- | --- |
+| `essy_visitor_id` | 1 year, renewed on every visit | Random id that recognizes a returning visitor, so a payment days later can be credited to the visit that brought them |
+| `essy_session_id` | 30 minutes, renewed on activity | Random id that groups the pages of one visit |
+
+Both are random UUIDs, not derived from any personal data. They're set by the script on your domain (shared across subdomains when `data-domain` is set), with `SameSite=Lax` and `Secure` on HTTPS. They're never shared with other websites.
+
+Cookie mode gives the most accurate data: returning visitors, multi-day journeys and attribution of payments made days or weeks after the first visit. In the EU and UK, storing a persistent identifier on a visitor's device generally falls under ePrivacy rules, which may require consent depending on your use and jurisdiction.
+
+## Cookieless mode
+
+In cookieless mode the browser stores no cookies and no visitor id.
+
+- **Visitor id:** computed on the server for each request as a SHA-256 hash of a random daily salt, your website id and domain, the visitor's IP address and user agent. Only a shortened hash is stored.
+- **Daily salt:** a new random salt is created every day (UTC) and deleted after 3 days, so the hash can't be recomputed afterwards and the same person gets a different id each day.
+- **Session id:** kept in the tab's `sessionStorage` (cleared when the tab closes), expiring after 30 minutes of inactivity.
+
+### Trade-offs
+
+- A returning visitor counts as new each day (UTC). Multi-day journeys, multi-day funnels and first-touch attribution only work within a day.
+- Payments made on a later day can't be linked to the original visit through the visitor id.
+- Payment links aren't tagged and Shopify carts don't get the visitor id, since there's none in the browser. Checkout success page detection (`?session_id=cs_…`), `essy("payment", { email })` and email matching still work. See [Revenue](../revenue/README.md).
+- Visitors sharing an IP address and browser version on the same day (an office, a school) can be counted as one.
+
+### Turn it on
+
+1. **Settings → Privacy → Cookieless mode**: turn it on and save. The server then ignores any visitor id sent by the browser and always uses the hash.
+2. **Switch the script** to `/js/script.cookieless.js` (or add `data-cookieless="true"`). The snippet in **Settings → Connections → Website script** updates automatically once the setting is on.
+
+```html
+<script
+  defer
+  data-website-id="YOUR_WEBSITE_ID"
+  data-domain="example.com"
+  src="https://analytics.example.com/js/script.cookieless.js"
+></script>
+```
+
+Do both. With only the setting, the old script keeps setting cookies (which the server then ignores). With only the script, nothing breaks, but the setting keeps the dashboard snippet in sync.
+
+## Cookieless until consent
+
+If you show a cookie banner, use the consent build, `/js/script.consent.js`. It works like cookieless mode until the visitor accepts, then like cookie mode.
+
+- **Before consent:** no cookies and no visitor id in the browser. The server counts the visitor with the daily hash, like in cookieless mode, and the session id lives in the tab's `sessionStorage`.
+- **When the visitor accepts:** the script sets the visitor and session cookies, plus `essy_consent=1` (1 year), and tells the server. The server moves the current visit (its pageviews, goals and payments, and what `identify` recorded) from the anonymous hash to the new visitor id, even if the visit began before midnight UTC, when the daily hash changes. The script sends it once its earlier request has landed, so the visit exists on the server, and retries twice if it fails. The visit isn't counted twice, and a payment keeps the source that brought the visitor in. Only the current visit moves; earlier visits stay anonymous.
+- **On later visits:** the `essy_consent` cookie tells the script that the visitor accepted, so it uses cookies from the first pageview.
+- **When the visitor withdraws consent:** the script deletes its three cookies and goes back to cookieless, in a new session. What was measured or recorded on the page and not sent yet is dropped, and the visitor id is taken out of links that were already tagged with it. What was sent before stays: [erase the visitor](#gdpr-notes) to delete it. An id that's already in a Shopify cart stays there until the cart is gone.
+- **Other tabs that are open** follow when the visitor comes back to them, or with the next event they send. Until then, one can go on recording for up to half a minute, but what it recorded after the withdrawal isn't sent. A tab the visitor duplicated before they accepted doesn't hear of a later withdrawal until it's reloaded: it goes on without cookies, but with the same visit id.
+- **When the visitor refuses without having accepted before:** the visit goes on being counted without cookies. Recording and heatmaps stop, also if you turned them on for visitors tracked without cookies. The script doesn't store the answer, so tell it on every page. Most consent tools do.
+- **When consent is given again:** everything starts anew with the next page the visitor opens, in the new session.
+
+Leave **Settings → Privacy → Cookieless mode** off: with it on, the server ignores visitor ids, consent included.
+
+### Connect it to your banner
+
+Use the consent build with the queue snippet:
+
+```html
+<script>
+  window.essy = window.essy || function () { (window.essy.q = window.essy.q || []).push(arguments); };
+</script>
+<script
+  defer
+  data-website-id="YOUR_WEBSITE_ID"
+  data-domain="example.com"
+  src="https://analytics.example.com/js/script.consent.js"
+></script>
+```
+
+Then call Essy from your consent tool's accept and reject handlers:
+
+```js
+essy("consent", true); // the visitor accepted analytics cookies
+essy("consent", false); // the visitor refused or withdrew consent
+```
+
+`"granted"` and `"denied"` work too. Calls made before the script loads (through the queue snippet) apply before the first pageview, so a visitor who accepts right away is tracked with cookies from the start.
+
+With Cookiebot, for example:
+
+```js
+window.addEventListener("CookiebotOnAccept", () => essy("consent", Cookiebot.consent.statistics));
+window.addEventListener("CookiebotOnDecline", () => essy("consent", false));
+```
+
+### Google Consent Mode
+
+If your site already uses [Google Consent Mode](https://developers.google.com/tag-platform/security/guides/consent), directly with `gtag` or through a consent tool that updates it, add `data-consent="google"` instead of calling `essy("consent", …)`:
+
+```html
+<script
+  defer
+  data-consent="google"
+  data-website-id="YOUR_WEBSITE_ID"
+  data-domain="example.com"
+  src="https://analytics.example.com/js/script.consent.js"
+></script>
+```
+
+Essy then follows `analytics_storage`. `granted` switches it to cookies, and an `update` to `denied` takes it back to cookieless. A `default` of `denied` leaves alone the cookies of a visitor who accepted on an earlier visit, because consent tools send the stored choice as an `update` right after. It works whether Google's tag loads before or after Essy.
+
+### Trade-offs
+
+Until a visitor accepts, cookieless mode's [trade-offs](#trade-offs) apply. A visitor who never accepts counts as new each day, and their later payments can only be linked through the checkout success page, `identify` or their email. Visitors who accept get cookie-mode attribution from the visit where they accepted.
+
+## Other browser storage
+
+| Key | Storage | When |
+| --- | --- | --- |
+| `essy_session_id`, `essy_session_id_t` | `sessionStorage` | Cookieless mode, and the consent build before consent |
+| `essy_cart` | `sessionStorage` | Shopify stores only: remembers that the cart was tagged |
+| `essy_ignore` | `localStorage` | Only if you [exclude your browser](exclusions.md#exclude-your-own-visits) |
+
+The script also reads DataFast's `datafast_visitor_id` / `datafast_session_id` cookies if they exist, to keep visitors continuous after [switching from DataFast](../guides/migrate-from-datafast.md).
+
+## GDPR notes
+
+- **Where data lives:** on your Essy server and database. For the tracking data Essy collects, your hosting provider is the only processor involved. Services you connect are separate: assess your payment providers on their own, and note that alerts (Slack, Discord, Telegram, webhooks, email via Resend or your SMTP server) can include customer names and emails.
+- **Personal data:** in cookie mode the visitor id is a pseudonymous identifier. Data you send with `identify` (names, emails) and payment data from providers is personal data. Mention Essy in your privacy policy and have a legal basis for it.
+- **Minimization:** don't put personal data in goal properties or URLs. Query strings are dropped, but paths are stored as they are.
+- **Retention:** by default, data is kept until you delete it. Set `RETENTION_DAYS` on your instance to delete raw events and sessions older than that many days automatically ([configuration](../self-hosting/configuration.md)). [`RAW_MAX_GB`](../self-hosting/busy-websites.md) isn't meant for this: it deletes by size, not by age, and keeps the visits of people who paid.
+- **Access and export:** **Settings → Your data** exports raw data as CSV. **Visitors** lets you search by name, email or user id to see everything recorded about a person.
+- **Deletion:** owners and admins can [erase one person](../features/dashboard.md#erasing-a-person) from the dashboard or the API, with their recordings and what [heatmaps](../features/heatmaps.md#privacy) keep of them. **Settings → Your data** can reset or delete a whole website's data. With an archive of old visits, [one more step](#erasing-a-person-from-the-archive) is needed.
+- **Shared dashboards:** public share links hide names and emails, and leave visitor, session, transaction, subscription and checkout ids out of realtime and payment data.
+
+### Erasing a person from the archive
+
+This is only for you if you set [`RAW_MAX_GB`](../self-hosting/busy-websites.md) and keep an archive of the visits it
+deletes. [Erasing a person](../features/dashboard.md#erasing-a-person) takes them out of the database, but not out of
+the archive. That has visitor ids, but no names or emails from profiles. Paths and goal properties are in it as they came.
+
+1. **Write down their visitor ids first.** Once they're erased, you can't look them up any more. Search for the person
+   under **Visitors**, by name, email or user id, and open each profile: its address ends with the id. One person can
+   have several, one for each browser.
+2. Erase them in Essy.
+3. Take them out of the archive:
+
+   ```bash
+   node scripts/forget-visitor.mjs /data/archive <visitor id> <another visitor id>
+   ```
+
+Keep this order: a day that is archived before you erase them still has their visits.
+
+**Daily totals** have no visitor ids, names or emails, only counts per page, source, goal and so on. Days that still have
+all their visits are added up again without the person. Older ones stay as they are. If you put personal data in paths or
+goal properties, look for it in the table `rollup_stats` (columns `value` and `meta`).
+
+## Choosing a mode
+
+| | Cookie mode | Cookieless mode | Cookieless until consent |
+| --- | --- | --- | --- |
+| Stores an identifier in the browser | Yes (1 year) | No | After consent (1 year) |
+| Recognizes returning visitors | Yes | Same day only | Once they've accepted |
+| Revenue attribution over days or weeks | Yes | Limited to the same day, or by email | For visitors who accept |
+| Automatic payment link tagging | Yes | No | After consent |
+| Accuracy for shared IPs | High | Lower | High after consent |
+
+If you show a consent banner, use the [consent build](#cookieless-until-consent): it counts every visitor, and gives full revenue attribution for those who accept. If you can't store anything on the device without consent and don't want a banner, use cookieless mode and rely on [identify](identify.md) and checkout metadata to connect payments. Cookie mode suits sites that don't need consent for it.
