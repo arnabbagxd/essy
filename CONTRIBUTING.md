@@ -1,4 +1,4 @@
-# Contributing to Essy
+# Contributing to Essy Data
 
 Thanks for helping! Keep changes focused and tested.
 
@@ -56,7 +56,7 @@ Small, focused PRs with a clear description. Include tests for behaviour changes
 ## Versions
 
 `version` in `package.json` and `VERSION` in `src/server/context.ts` have to match; a test checks it. Nothing is published
-to npm, Maven Central or a Docker registry yet: people build Essy and its packages from this repository.
+to npm, Maven Central or a Docker registry yet: people build Essy Data and its packages from this repository.
 
 ## Licence of your changes
 

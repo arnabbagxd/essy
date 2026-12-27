@@ -89,7 +89,7 @@ export function discoveryRoutes() {
     const found = (body: Record<string, unknown>) => c.json(body, 200, { "Cache-Control": "no-store" });
     const document = c.req.param("document");
     if (document === "oauth-protected-resource" && ["", "mcp", own, `${own}/mcp`].includes(path)) {
-      return found({ resource: `${base}/mcp`, resource_name: "Essy", authorization_servers: [base], scopes_supported: SCOPES, bearer_methods_supported: ["header"] });
+      return found({ resource: `${base}/mcp`, resource_name: "Essy Data", authorization_servers: [base], scopes_supported: SCOPES, bearer_methods_supported: ["header"] });
     }
     if (document === "oauth-authorization-server" && ["", own].includes(path)) {
       return found({

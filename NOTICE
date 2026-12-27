@@ -1,15 +1,15 @@
-Essy
-Copyright (c) 2026 the Essy contributors
+Essy Data
+Copyright (c) 2026 the Essy Data contributors
 Licensed under the GNU Affero General Public License, version 3 or later (see LICENSE).
 
 The website script (src/tracker) and the packages (packages/*) are under the MIT License instead: see the LICENSE file in
 each of those folders.
 
-Essy includes and changes work from other projects:
+Essy Data includes and changes work from other projects:
 
 1. OpenRev 0.3.1, https://github.com/CrowdLinker/OpenRev
-   Commit 4105bf20d9b2d024dde0244345c96a918b744ac5. Essy's tracking and payments engine started as a copy of it.
-   Essy is not made or endorsed by OpenRev's authors. OpenRev's licence:
+   Commit 4105bf20d9b2d024dde0244345c96a918b744ac5. Essy Data's tracking and payments engine started as a copy of it.
+   Essy Data is not made or endorsed by OpenRev's authors. OpenRev's licence:
 
    MIT License
 

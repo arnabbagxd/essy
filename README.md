@@ -1,16 +1,16 @@
-# Essy
+# Essy Data
 
 **See how AI brings visitors and money to each page of your website, and what to fix next.**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-  <img src="docs/images/overview-light.png" alt="Essy's Overview: AI brought 504 of 5,160 visits, with visits and money for each day">
+  <img src="docs/images/overview-light.png" alt="Essy Data's Overview: AI brought 504 of 5,160 visits, with visits and money for each day">
 </picture>
 
-Essy is free, open source website analytics that you run yourself. It counts visits and sales like other analytics tools.
+Essy Data is free, open source website analytics that you run yourself. It counts visits and sales like other analytics tools.
 It also answers a newer question: **is AI sending you customers, and to which pages?**
 
-For every page, Essy puts these side by side:
+For every page, Essy Data puts these side by side:
 
 1. **AI finds you:** how often AI bots read the page.
 2. **Google shows you:** how often the page appeared in Google's AI answers.
@@ -19,7 +19,7 @@ For every page, Essy puts these side by side:
 
 Then it tells you which page to fix first, why, and how. Your visitors' data stays on your own server.
 
-> **Project status: shared as it is.** Essy is an early version, and nobody is actively working on it right now. It hasn't
+> **Project status: shared as it is.** Essy Data is an early version, and nobody is actively working on it right now. It hasn't
 > been used on real, busy websites. You're welcome to use it, copy it and build on it. See
 > [what has and hasn't been tested](#what-has-and-hasnt-been-tested) first.
 
@@ -61,7 +61,7 @@ Everything that tracks and explains is free.
 
 Recordings, heatmaps, page speed and script errors are off until you turn them on.
 
-## What about "Essy Pro"?
+## What about "Pro"?
 
 You'll see "Pro" in a few places in the app. The idea was a paid service that writes a fix and publishes it after you
 approve it. **That service was never opened, and there is nothing to buy.** Everything in the list above works without
@@ -75,7 +75,7 @@ You need a computer or server with [Docker](https://docs.docker.com/get-docker/)
 git clone https://github.com/arnabbagxd/essy.git && cd essy && docker compose up -d --build
 ```
 
-The first time takes a few minutes, because Docker builds Essy on your computer. When it's done, open
+The first time takes a few minutes, because Docker builds Essy Data on your computer. When it's done, open
 [http://localhost:3000](http://localhost:3000).
 
 No Docker? [Run it with Node.js](docs/self-hosting/node.md).
@@ -86,42 +86,42 @@ No Docker? [Run it with Node.js](docs/self-hosting/node.md).
 2. **Add your website.** Type its address, such as `example.com`.
 3. **Add the tracking code.** Copy it from **Settings → Connections → Website script** and paste it into the `<head>` of every page.
    There are [guides](docs/tracking/install.md) for WordPress, Shopify, Webflow, Framer, Next.js and more.
-4. **Open your website.** Your own visit should show up in Essy within a few seconds.
+4. **Open your website.** Your own visit should show up in Essy Data within a few seconds.
 
-Real visitors can only reach Essy at a public address, so put it on a server before you add the code to a live website.
+Real visitors can only reach Essy Data at a public address, so put it on a server before you add the code to a live website.
 
 ## Look around with made-up data
 
 No website to connect yet? With [Node.js](docs/self-hosting/node.md), create an account and add a website such as
-`shop.example`. Its id is in the browser's address, after `/sites/`. Stop Essy, then run:
+`shop.example`. Its id is in the browser's address, after `/sites/`. Stop Essy Data, then run:
 
 ```bash
 node scripts/demo-data.mjs data/essy.db YOUR_WEBSITE_ID
 ```
 
-Start Essy again, and the website has 90 days of invented visits, sales and AI data.
+Start Essy Data again, and the website has 90 days of invented visits, sales and AI data.
 
 ## Put it on the internet
 
 1. Point a domain, such as `analytics.example.com`, at your server.
-2. Run a small program in front of Essy that adds https. [Caddy](https://caddyserver.com) is the easiest, and
+2. Run a small program in front of Essy Data that adds https. [Caddy](https://caddyserver.com) is the easiest, and
    [the Docker guide](docs/self-hosting/docker.md#https-with-a-reverse-proxy) has the few lines you need.
-3. In Essy's folder, run `cp .env.example .env`. Open `.env` and fill in:
+3. In Essy Data's folder, run `cp .env.example .env`. Open `.env` and fill in:
    - `PUBLIC_URL`: your address, such as `https://analytics.example.com`. Links in emails, payment messages and
      **Forgot password?** need it.
-   - `ESSY_SECRET`: a long random text that locks the keys you save in Essy. Make one with `openssl rand -hex 32`, and
+   - `ESSY_SECRET`: a long random text that locks the keys you save in Essy Data. Make one with `openssl rand -hex 32`, and
      keep a copy. Without it, those keys can't be read again.
 4. Run `docker compose up -d` again.
 
-**About `TRUST_PROXY`.** Essy finds a visitor's country from their address. Behind a program like Caddy, that address
-comes in a note the program adds, and Essy trusts that note by default. If nothing runs in front of Essy, add
+**About `TRUST_PROXY`.** Essy Data finds a visitor's country from their address. Behind a program like Caddy, that address
+comes in a note the program adds, and Essy Data trusts that note by default. If nothing runs in front of Essy Data, add
 `TRUST_PROXY=false` to `.env`, because then visitors could write that note themselves.
 
 All settings are in the [configuration guide](docs/self-hosting/configuration.md).
 
 ## Connect the rest
 
-- **Stripe:** open **Settings → Connections → Payments**, connect Stripe, and add the address Essy shows you as a webhook in Stripe. To
+- **Stripe:** open **Settings → Connections → Payments**, connect Stripe, and add the address Essy Data shows you as a webhook in Stripe. To
   know which visit led to a sale, your checkout also has to pass on the visitor's id.
   [Step by step](docs/revenue/stripe.md). The [other providers](docs/revenue/README.md#providers) work in a similar way.
 - **Google Search Console:** connect it with a key file from Google, or set up **Connect with Google** first.
@@ -172,21 +172,21 @@ be slow.
 - Visitors' addresses (IP) are used to find the country, and are never saved.
 - There's a mode without cookies, and one that waits for the visitor's consent.
 
-[What Essy collects](docs/tracking/privacy-and-cookies.md)
+[What Essy Data collects](docs/tracking/privacy-and-cookies.md)
 
 ## More
 
 [All guides](docs/README.md) · [API](docs/api/README.md) · [Fix common problems](docs/guides/troubleshooting.md) ·
-[Report a security problem](SECURITY.md) · [Help build Essy](CONTRIBUTING.md)
+[Report a security problem](SECURITY.md) · [Help build Essy Data](CONTRIBUTING.md)
 
 ## Licence and credits
 
-Essy is free software under the [AGPL-3.0](LICENSE), or any later version. If you change Essy and let other people use
+Essy Data is free software under the [AGPL-3.0](LICENSE), or any later version. If you change Essy Data and let other people use
 your version over the internet, you have to offer them your changed code.
 
 The [website script](src/tracker/LICENSE) and the [packages](packages) for apps and the command line use the MIT licence,
 so putting them in your website or app doesn't change your own licence.
 
-Essy's tracking and payments started as a copy of [OpenRev](https://github.com/CrowdLinker/OpenRev) (MIT). Recordings use
+Essy Data's tracking and payments started as a copy of [OpenRev](https://github.com/CrowdLinker/OpenRev) (MIT). Recordings use
 [rrweb](https://github.com/rrweb-io/rrweb), and countries come from [DB-IP](https://db-ip.com) (CC BY 4.0). [NOTICE](NOTICE)
-has the details. These projects don't make or endorse Essy.
+has the details. These projects don't make or endorse Essy Data.

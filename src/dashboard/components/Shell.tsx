@@ -20,7 +20,7 @@ const HELP = [
 /** The Essy wordmark, in the text colour. */
 export function Logo({ className = "h-7 w-auto" }: { className?: string; compact?: boolean }) {
   return (
-    <svg viewBox="0 0 64 28.21" className={className} role="img" aria-label="Essy">
+    <svg viewBox="0 0 64 28.21" className={className} role="img" aria-label="Essy Data">
       <path
         fill="currentColor"
         fillRule="evenodd"
@@ -167,7 +167,7 @@ function Sidebar({ onGo }: { onGo: () => void }) {
   const s = siteId ? status.data : undefined;
   return (
     <div className="flex h-full flex-col gap-1 overflow-y-auto p-3">
-      <Link href="/" onClick={onGo} className="mb-3 ml-2 inline-flex self-start rounded pt-1" aria-label="Essy, all websites">
+      <Link href="/" onClick={onGo} className="mb-3 ml-2 inline-flex self-start rounded pt-1" aria-label="Essy Data, all websites">
         <Logo />
       </Link>
       <SiteSwitcher onGo={onGo} />
@@ -304,7 +304,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const title = useTitle();
   useEffect(() => {
-    document.title = `${title} · Essy`;
+    document.title = `${title} · Essy Data`;
   }, [title]);
   const menu = useLayer(open, () => setOpen(false));
   return (

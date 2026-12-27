@@ -1,7 +1,7 @@
 {
   "name": "essy-cli",
   "version": "0.3.0",
-  "description": "Essy analytics in your terminal: visitors, revenue, profit, MRR, top pages and sources, app installs, page speed and what to fix on your website.",
+  "description": "Essy Data analytics in your terminal: visitors, revenue, profit, MRR, top pages and sources, app installs, page speed and what to fix on your website.",
   "license": "MIT",
   "type": "module",
   "bin": {

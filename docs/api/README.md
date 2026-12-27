@@ -1,4 +1,4 @@
-# Essy API
+# Essy Data API
 
 Query analytics and revenue, and send payments, goals and identities from your backend. The API is part of every Essy instance at `https://YOUR-ESSY/api/v1`. A machine-readable OpenAPI 3.1 spec is served at `/api/v1/openapi.json`.
 

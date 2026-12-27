@@ -1,4 +1,4 @@
-# Essy for Swift
+# Essy Data for Swift
 
 [Essy](https://github.com/arnabbagxd/essy) for iPhone, iPad and Mac apps: screens, goals and users on the same
 dashboard as your website, and web-to-app funnels with the revenue they bring. No dependencies.

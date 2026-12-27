@@ -347,7 +347,7 @@ export async function deliver(rt: Runtime, channel: AlertChannel, config: AlertC
       if (!config.url) throw new Error("Missing Discord webhook URL");
       return post(rt, config.url, {
         content: markdown(msg, (s) => `**${s}**`, discordEscape).slice(0, 1900),
-        username: "Essy",
+        username: "Essy Data",
         allowed_mentions: { parse: [] },
       });
     case "telegram": {

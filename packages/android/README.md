@@ -1,4 +1,4 @@
-# Essy for Android
+# Essy Data for Android
 
 [Essy](https://github.com/arnabbagxd/essy) for Android apps: screens, goals and users on the same dashboard as
 your website, and web-to-app funnels with the revenue they bring, also through an install from Google Play. Kotlin or

@@ -1,4 +1,4 @@
-# Serve Essy under a path
+# Serve Essy Data under a path
 
 You can run Essy at a path of a domain, such as `https://example.com/analytics`, instead of on its own domain.
 Put nginx, Caddy or another reverse proxy in front of it.

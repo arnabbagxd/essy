@@ -1,4 +1,4 @@
-# Deploy Essy with Docker
+# Deploy Essy Data with Docker
 
 Essy runs in one container, with SQLite (nothing to set up) or PostgreSQL. There's no ready-made image to download yet:
 Docker builds it from this repository, which takes a few minutes the first time.

@@ -1,4 +1,4 @@
-# Run Essy with Node.js
+# Run Essy Data with Node.js
 
 Requirements: **Node.js 22.13+** (Essy uses the built-in `node:sqlite` module, so there are no native dependencies to compile) and git.
 

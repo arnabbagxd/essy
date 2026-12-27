@@ -1,7 +1,7 @@
 {
   "name": "essy-react-native",
   "version": "0.3.0",
-  "description": "Essy for React Native and Expo: screens, goals, revenue attribution and web-to-app funnels.",
+  "description": "Essy Data for React Native and Expo: screens, goals, revenue attribution and web-to-app funnels.",
   "license": "MIT",
   "type": "module",
   "main": "index.js",

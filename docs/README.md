@@ -1,13 +1,13 @@
-# Essy documentation
+# Essy Data documentation
 
 ## Get started
 - [Quick start](../README.md#install): one Docker command
 - Self-hosting: [Docker](self-hosting/docker.md) · [Node.js](self-hosting/node.md)
 - [Configuration reference](self-hosting/configuration.md) · [Upgrading & backups](self-hosting/upgrading.md)
 - [Years of data on a busy website](self-hosting/busy-websites.md): daily totals, and an archive of old visits
-- [Serve Essy under a path](self-hosting/sub-path.md), such as example.com/analytics, behind nginx or Caddy
+- [Serve Essy Data under a path](self-hosting/sub-path.md), such as example.com/analytics, behind nginx or Caddy
 - [Connect with Google](self-hosting/google-oauth.md): an OAuth client for Google Analytics imports and Search Console
-- [Sign in through a proxy](self-hosting/proxy-sign-in.md): let a sign-in proxy in front of Essy sign people in
+- [Sign in through a proxy](self-hosting/proxy-sign-in.md): let a sign-in proxy in front of Essy Data sign people in
 - [Check your set-up](guides/check-your-setup.md): what the Dashboard's checklist looks at, and a message for your AI coding tool
 
 ## Tracking
